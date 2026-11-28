@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, InputState, Input, Popup } from "gpui-base";
-import { hc, run, theme, themes, fonts, updates, telemetry, settings, layouts, shared, appHome, readTextFile, writeTextFile, playSound, props, closeOverlay, notify, window } from "herdr";
+import { hc, run, theme, themes, fonts, system_fonts, updates, telemetry, settings, layouts, shared, appHome, readTextFile, writeTextFile, playSound, props, closeOverlay, notify, window } from "herdr";
 
 const I = (name) => `frame/settings/${name}.svg`;
 
@@ -485,6 +485,10 @@ export default class Settings extends View {
           .p(4)
           .overflow_y_scrollbar()
           .when(!q, (el) => el.child(item(`st-fd-${which}`, `Default (${def})`, def, (_e, cx) => choose(null, cx))))
+          .when(!q, (el) => {
+            const sys = system_fonts()[which];
+            return el.child(item(`st-fs-${which}`, `System (${sys})`, sys, (_e, cx) => choose("system", cx)));
+          })
           .children(matches.map((f, i) => item(`st-fi-${which}-${i}`, f, f, (_e, cx) => choose(f, cx)))),
       );
   }
@@ -504,7 +508,7 @@ export default class Settings extends View {
           this.row(
             t,
             title,
-            own(which, family, def) ? "This layout sets its own; yours shows in the others." : null,
+            !same(p[which] === "system" ? system_fonts()[which] : (p[which] ?? def), family) ? "This layout sets its own; yours shows in the others." : null,
             h_flex()
               .gap(8)
               .items_center()

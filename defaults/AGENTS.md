@@ -340,7 +340,8 @@ layout's look and a block can differ:
   "terminal_padding": [10, 6], "terminal_opacity": 1, ... }
 ```
 
-- `theme`: `graphite`, `ink`, `moss` (dark), `paper` (light), or the name
+- `theme`: `graphite`, `ink`, `moss` (dark), `paper` (light),
+  `system-light` / `system-dark` (the desktop's look), or the name
   of a file in `themes/`; or one for each appearance:
   `"theme": { "light": "paper", "dark": "graphite" }` follows the system's
   light or dark mode (or the person's `appearance`). `app.theme {name}`
@@ -349,10 +350,15 @@ layout's look and a block can differ:
   `theme()` below), for terminals and panels alike: overrides apply in
   both appearances, so name theme colors (`chrome`, `canvas`) rather than
   writing hex when a layout should work light and dark.
+- `system-light` / `system-dark`: on Linux, KDE's color scheme when it has
+  that lightness, else Adwaita's colors; both in the desktop's accent color
+  (the desktop portal's, else GNOME's). They follow desktop changes within
+  seconds. `{ "light": "system-light", "dark": "system-dark" }` follows the
+  desktop in both modes. Elsewhere they are Adwaita's colors.
 - `themes/<name>.json`: `{ "background", "foreground", "selection",
   "cursor"?, "ansi": [16 colors], "colors"?: {...} }`, all `#rrggbb`; panel
   colors are derived from these, `colors` overrides them. Herdr ships
-  `atom-one-dark`. The original unedited Atom One Dark and Win98 theme files
+  `adwaita`, `adwaita-dark` (GNOME's libadwaita colors) and `atom-one-dark`. The original unedited Atom One Dark and Win98 theme files
   are upgraded to readable terminal colors; edited theme files are kept.
   A theme named like a layout (`themes/win98.json`) is
   that layout's own: Settings offers it only there.
@@ -366,7 +372,10 @@ layout's look and a block can differ:
 - `font` / `font_size`: the terminals', the Files preview's and the Changes
   diff's (px at zoom 1); `ui_font`: the mods' (their text sizes are their own,
   in px, and follow zoom). Optional: without them a layout uses settings.json's,
-  else Herdr's (JetBrains Mono 14, Geist).
+  else Herdr's (JetBrains Mono 14, Geist). `"system"` (for `font` or
+  `ui_font`) is the desktop's monospace or interface font: on Linux KDE's,
+  else GNOME's, else fontconfig's default; SF Mono / the system font on
+  macOS; Cascadia Mono / Segoe UI on Windows. Only the family follows it.
   Herdr (main) leaves these unset; Terminals sets text size 15, and Herdr 98
   brings its own fonts.
   JetBrains Mono, Geist Mono and Geist ship with Herdr; any installed font
