@@ -93,3 +93,24 @@ install:
 [windows]
 install:
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows.ps1
+
+try_root := "/var/tmp/herdr-app-try"
+
+# A throwaway profile with its own home and core (`shared`: your real core and terminals).
+[unix]
+try core="own": build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export HERDR_APP_HOME={{try_root}}/home
+    if [[ "{{core}}" == own ]]; then
+      export HC_SESSION=herdr-app-try XDG_STATE_HOME={{try_root}}/state
+    elif [[ "{{core}}" != shared ]]; then
+      echo 'just try [own|shared]' >&2; exit 2
+    fi
+    exec target/debug/herdr-app
+
+# Stops the try profile's core (never yours) and deletes the profile.
+[unix]
+try-clean:
+    -HC_SESSION=herdr-app-try XDG_STATE_HOME={{try_root}}/state hc server stop
+    rm -rf {{try_root}}
