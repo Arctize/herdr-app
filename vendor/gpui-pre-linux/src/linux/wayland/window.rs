@@ -34,7 +34,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
 use crate::linux::{Globals, Output, WaylandClientStatePtr, get_window};
 use gpui::{
-    AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels, ExternalDragPayload,
+    AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
     FrameRequestSource, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
     PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size, Tiling, WindowAppearance,
@@ -44,7 +44,7 @@ use gpui::{
     popup::PopupOptions,
     px, size,
 };
-use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig, wgpu};
+use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig, WindowClip, wgpu};
 
 #[derive(Default)]
 pub(crate) struct Callbacks {
@@ -138,6 +138,8 @@ pub struct WaylandWindowState {
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
+    // HERDR: the frame's rounded corners; the renderer clips to them.
+    client_corner_radii: Corners<Pixels>,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
 }
 
@@ -638,6 +640,7 @@ impl WaylandWindowState {
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
             client_inset: None,
+            client_corner_radii: Corners::default(),
             accesskit_adapter: None,
         })
     }
@@ -674,6 +677,20 @@ impl WaylandWindowState {
         }
         self.display = current_output;
         scale
+    }
+
+    /// HERDR: the rounded frame inside the client inset, device px.
+    fn window_clip(&self) -> WindowClip {
+        let r = self.client_corner_radii;
+        if self.decorations != WindowDecorations::Client || r == Corners::default() {
+            return WindowClip::default();
+        }
+        let b = inset_by_tiling(self.bounds.map_origin(|_| px(0.0)), self.inset(), self.tiling);
+        let s = |v: Pixels| f32::from(v) * self.scale;
+        WindowClip {
+            bounds: [s(b.origin.x), s(b.origin.y), s(b.size.width), s(b.size.height)],
+            radii: [s(r.top_left), s(r.top_right), s(r.bottom_right), s(r.bottom_left)],
+        }
     }
 
     pub fn inset(&self) -> Pixels {
@@ -2004,6 +2021,9 @@ impl PlatformWindow for WaylandWindow {
             let callback = state.surface.frame(&state.globals.qh, state.surface.id());
             state.pending_frame_callback = Some(callback);
         }
+        let clip = state.window_clip();
+        let Some(renderer) = &mut state.renderer else { return };
+        renderer.set_window_clip(clip);
         if renderer.draw(scene) {
             state.presentation = PresentationState::Presented;
             self.0.frame_loop.set(FrameLoop::AwaitingCallback);
@@ -2164,6 +2184,15 @@ impl PlatformWindow for WaylandWindow {
         if Some(inset) != state.client_inset {
             state.client_inset = Some(inset);
             update_window(state);
+            self.0.request_redraw();
+        }
+    }
+
+    fn set_client_corner_radii(&self, radii: Corners<Pixels>) {
+        let mut state = self.borrow_mut();
+        if radii != state.client_corner_radii {
+            state.client_corner_radii = radii;
+            drop(state);
             self.0.request_redraw();
         }
     }

@@ -61,6 +61,20 @@ struct GlobalParams {
     viewport_size: [f32; 2],
     premultiplied_alpha: u32,
     pad: u32,
+    // HERDR: a rounded clip over the whole frame (client decorations), device
+    // px: origin x, y, size w, h, and radii top left, top right, bottom right,
+    // bottom left. All radii 0: no clip.
+    window_clip: [f32; 4],
+    window_clip_radii: [f32; 4],
+}
+
+/// HERDR: the rounded frame everything but drop shadows is clipped to, device px.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WindowClip {
+    /// Origin x, y, size width, height.
+    pub bounds: [f32; 4],
+    /// Top left, top right, bottom right, bottom left.
+    pub radii: [f32; 4],
 }
 
 #[repr(C)]
@@ -221,6 +235,7 @@ struct WgpuRendererCore {
     uses_webgl_instance_data: bool,
     rendering_params: RenderingParameters,
     is_bgr: bool,
+    window_clip: WindowClip,
     dual_source_blending: bool,
     adapter_info: wgpu::AdapterInfo,
     target_format: wgpu::TextureFormat,
@@ -257,6 +272,7 @@ pub struct WgpuRenderer {
     opaque_alpha_mode: wgpu::CompositeAlphaMode,
     max_texture_size: u32,
     is_bgr: bool,
+    window_clip: WindowClip,
     failed_frame_count: u32,
     device_errors: Arc<DeviceErrorState>,
     observed_error_generation: u64,
@@ -481,6 +497,7 @@ impl WgpuRenderer {
             opaque_alpha_mode,
             max_texture_size,
             is_bgr: false,
+            window_clip: WindowClip::default(),
             failed_frame_count: 0,
             device_errors: Arc::clone(context.errors()),
             observed_error_generation: 0,
@@ -1059,6 +1076,14 @@ impl WgpuRenderer {
         }
     }
 
+    /// HERDR: clip everything but drop shadows to this rounded frame.
+    pub fn set_window_clip(&mut self, clip: WindowClip) {
+        self.window_clip = clip;
+        if let Some(core) = self.core_mut() {
+            core.window_clip = clip;
+        }
+    }
+
     pub fn set_subpixel_layout(&mut self, is_bgr: bool) {
         self.is_bgr = is_bgr;
         if let Some(core) = self.core_mut() {
@@ -1541,6 +1566,7 @@ impl WgpuRendererCore {
             uses_webgl_instance_data,
             rendering_params,
             is_bgr: false,
+            window_clip: WindowClip::default(),
             dual_source_blending,
             adapter_info: context.adapter.get_info(),
             target_format,
@@ -1625,6 +1651,8 @@ impl WgpuRendererCore {
             viewport_size: [size.width.0 as f32, size.height.0 as f32],
             premultiplied_alpha: premultiplied_alpha as u32,
             pad: 0,
+            window_clip: self.window_clip.bounds,
+            window_clip_radii: self.window_clip.radii,
         };
         let path_globals = GlobalParams {
             premultiplied_alpha: 0,
@@ -2443,6 +2471,7 @@ impl WgpuRenderer {
         self.atlas.handle_device_lost(context);
 
         let is_bgr = self.is_bgr;
+        let window_clip = self.window_clip;
         *self = Self::new_internal(
             Some(gpu_context.clone()),
             context,
@@ -2452,6 +2481,7 @@ impl WgpuRenderer {
             self.atlas.clone(),
         )?;
         self.set_subpixel_layout(is_bgr);
+        self.set_window_clip(window_clip);
         self.invalidate_scene();
 
         log::info!("GPU recovery complete");

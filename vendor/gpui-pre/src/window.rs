@@ -2938,6 +2938,14 @@ impl Window {
         self.platform_window.set_client_inset(inset);
     }
 
+    /// HERDR: Zed's API. When using client side decorations, the corner radii of
+    /// the window's frame (inside the inset). On Linux everything drawn but drop
+    /// shadows is clipped to that rounded frame, so square content can't paint
+    /// over the corners.
+    pub fn set_client_corner_radii(&mut self, radii: Corners<Pixels>) {
+        self.platform_window.set_client_corner_radii(radii);
+    }
+
     /// Returns the client_inset value by [`Self::set_client_inset`].
     pub fn client_inset(&self) -> Option<Pixels> {
         self.client_inset

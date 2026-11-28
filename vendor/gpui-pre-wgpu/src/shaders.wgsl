@@ -81,6 +81,11 @@ struct GlobalParams {
     viewport_size: vec2<f32>,
     premultiplied_alpha: u32,
     pad: u32,
+    // HERDR: the rounded frame everything but drop shadows is clipped to
+    // (client decorations), device px: origin, size; radii top left, top
+    // right, bottom right, bottom left. All radii 0: no clip.
+    window_clip: vec4<f32>,
+    window_clip_radii: vec4<f32>,
 }
 
 struct GammaParams {
@@ -388,6 +393,23 @@ fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
 
 // Abstract away the final color transformation based on the
 // target alpha compositing mode.
+// HERDR: how much of a pixel lies inside the window's rounded frame.
+fn window_clip_alpha(position: vec2<f32>) -> f32 {
+    let r = globals.window_clip_radii;
+    if (all(r == vec4<f32>(0.0))) {
+        return 1.0;
+    }
+    let bounds = Bounds(globals.window_clip.xy, globals.window_clip.zw);
+    return saturate(0.5 - quad_sdf(position, bounds, Corners(r.x, r.y, r.z, r.w)));
+}
+
+// HERDR: fades a blended color (`blend_color`'s output) outside the window's rounded frame.
+fn clip_to_window(color: vec4<f32>, position: vec2<f32>) -> vec4<f32> {
+    let k = window_clip_alpha(position);
+    let multiplier = select(1.0, k, globals.premultiplied_alpha != 0u);
+    return vec4<f32>(color.rgb * multiplier, color.a * k);
+}
+
 fn blend_color(color: vec4<f32>, alpha_factor: f32) -> vec4<f32> {
     let alpha = color.a * alpha_factor;
     let multiplier = select(1.0, alpha, globals.premultiplied_alpha != 0u);
@@ -563,6 +585,10 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
 
 @fragment
 fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+    return clip_to_window(quad_color(input), input.position.xy);
+}
+
+fn quad_color(input: QuadVarying) -> vec4<f32> {
     // Alpha clip first, since we don't have `clip_distance`.
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
@@ -1141,7 +1167,8 @@ fn vs_path(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
 @fragment
 fn fs_path(input: PathVarying) -> @location(0) vec4<f32> {
     let sample = textureSample(t_sprite, s_sprite, input.texture_coords);
-    return sample;
+    // Composited premultiplied.
+    return sample * window_clip_alpha(input.position.xy);
 }
 
 // --- underlines --- //
@@ -1191,7 +1218,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     let underline = load_underline(input.underline_id);
     if (underline.wavy == 0u)
     {
-        return blend_color(input.color, input.color.a);
+        return clip_to_window(blend_color(input.color, input.color.a), input.position.xy);
     }
 
     let half_thickness = underline.thickness * 0.5;
@@ -1207,7 +1234,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     let distance_from_top_border = distance_in_pixels - half_thickness;
     let distance_from_bottom_border = distance_in_pixels + half_thickness;
     let alpha = saturate(0.5 - max(-distance_from_bottom_border, distance_from_top_border));
-    return blend_color(input.color, alpha * input.color.a);
+    return clip_to_window(blend_color(input.color, alpha * input.color.a), input.position.xy);
 }
 
 // --- monochrome sprites --- //
@@ -1254,7 +1281,7 @@ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    return blend_color(input.color, alpha_corrected);
+    return clip_to_window(blend_color(input.color, alpha_corrected), input.position.xy);
 }
 
 // --- polychrome sprites --- //
@@ -1307,7 +1334,7 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
         let grayscale = dot(color.rgb, GRAYSCALE_FACTORS);
         color = vec4<f32>(vec3<f32>(grayscale), sample.a);
     }
-    return blend_color(color, sprite.opacity * saturate(0.5 - distance));
+    return clip_to_window(blend_color(color, sprite.opacity * saturate(0.5 - distance)), input.position.xy);
 }
 
 // --- surfaces --- //

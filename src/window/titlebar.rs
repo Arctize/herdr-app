@@ -32,6 +32,9 @@ const EDGE: f32 = 6.0;
 /// windows, so without it the window has none (#901).
 #[cfg(not(any(target_os = "macos", windows)))]
 const SHADOW: f32 = 10.0;
+/// The frame's corner radius (Linux, client decorations), px. Zed's.
+#[cfg(not(any(target_os = "macos", windows)))]
+const ROUNDING: f32 = 10.0;
 /// Windows' caption height and button width, px at zoom 1.
 #[cfg(windows)]
 const WIN_STRIP: f32 = 32.0;
@@ -155,11 +158,16 @@ impl AppWindow {
             let Decorations::Client { tiling } = window.window_decorations() else { return Edges::default() };
             // Cheap when unchanged. GPUI uses it for client decorations only.
             window.set_client_inset(px(SHADOW));
-            if window.is_maximized() || window.is_fullscreen() {
-                return Edges::default();
-            }
-            let side = |tiled: bool| if tiled { px(0.0) } else { px(SHADOW) };
-            Edges { top: side(tiling.top), right: side(tiling.right), bottom: side(tiling.bottom), left: side(tiling.left) }
+            let margin = if window.is_maximized() || window.is_fullscreen() {
+                Edges::default()
+            } else {
+                let side = |tiled: bool| if tiled { px(0.0) } else { px(SHADOW) };
+                Edges { top: side(tiling.top), right: side(tiling.right), bottom: side(tiling.bottom), left: side(tiling.left) }
+            };
+            // Our GPUI clips all it draws but drop shadows to these corners:
+            // square content can't paint over them.
+            window.set_client_corner_radii(frame_radii(margin));
+            margin
         }
     }
 
@@ -257,9 +265,13 @@ impl AppWindow {
                     spread_radius: px(0.0),
                     inset: false,
                 }])
+                // GPUI clips overflow to a rectangle, not to the rounding:
+                // square children still paint over the corners.
                 .overflow_hidden()
                 .child(tree)
                 .children(overlays);
+            let r = frame_radii(margin);
+            let frame = frame.rounded_tl(r.top_left).rounded_tr(r.top_right).rounded_bl(r.bottom_left).rounded_br(r.bottom_right);
             vec![div().size_full().relative().child(frame).children(grips).into_any_element()]
         }
     }
@@ -279,6 +291,19 @@ impl AppWindow {
             "window.maximize" => window.zoom_window(),
             _ => {}
         }
+    }
+}
+
+/// The frame's corners: rounded like Zed's where both sides keep a shadow
+/// margin (not tiled to a screen edge), else square.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn frame_radii(margin: Edges<Pixels>) -> Corners<Pixels> {
+    let round = |a: Pixels, b: Pixels| if a > px(0.0) && b > px(0.0) { px(ROUNDING) } else { px(0.0) };
+    Corners {
+        top_left: round(margin.top, margin.left),
+        top_right: round(margin.top, margin.right),
+        bottom_right: round(margin.bottom, margin.right),
+        bottom_left: round(margin.bottom, margin.left),
     }
 }
 
