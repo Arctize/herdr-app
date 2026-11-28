@@ -3,14 +3,14 @@ use x11rb::connection::RequestConnection;
 
 use crate::linux::X11ClientStatePtr;
 use gpui::{
-    AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
+    AnyWindowHandle, Bounds, Corners, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
     Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, ScaledPixels, Scene, Size,
     Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
     WindowDecorations, WindowKind, WindowParams, WindowVisibility, popup::PopupNotSupportedError,
     px,
 };
-use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig};
+use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig, WindowClip};
 
 use collections::FxHashSet;
 use gpui_util::{ResultExt, maybe};
@@ -291,6 +291,8 @@ pub struct X11WindowState {
     edge_constraints: Option<EdgeConstraints>,
     pub handle: AnyWindowHandle,
     last_insets: [u32; 4],
+    // HERDR: the frame's rounded corners; the renderer clips to them.
+    client_corner_radii: Corners<Pixels>,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
 }
 
@@ -859,6 +861,7 @@ impl X11WindowState {
                 client_side_decorations_supported,
                 decorations: WindowDecorations::Server,
                 last_insets: [0, 0, 0, 0],
+                client_corner_radii: Corners::default(),
                 edge_constraints: None,
                 accesskit_adapter: None,
                 counter_id: sync_request_counter,
@@ -1794,6 +1797,19 @@ impl PlatformWindow for X11Window {
     fn draw(&self, scene: &Scene) {
         let mut inner = self.0.state.borrow_mut();
         let inner = &mut *inner;
+        // HERDR: clip to the rounded frame inside the client inset, device px.
+        let r = inner.client_corner_radii;
+        let clip = if inner.decorations != WindowDecorations::Client || r == Corners::default() {
+            WindowClip::default()
+        } else {
+            let [left, right, top, bottom] = inner.last_insets.map(|v| v as f32);
+            let s = |v: Pixels| f32::from(v) * inner.scale_factor;
+            let (w, h) = (s(inner.bounds.size.width), s(inner.bounds.size.height));
+            WindowClip {
+                bounds: [left, top, w - left - right, h - top - bottom],
+                radii: [s(r.top_left), s(r.top_right), s(r.bottom_right), s(r.bottom_left)],
+            }
+        };
         let Some(renderer) = &mut inner.renderer else {
             return;
         };
@@ -1818,6 +1834,7 @@ impl PlatformWindow for X11Window {
             return;
         }
 
+        renderer.set_window_clip(clip);
         renderer.draw(scene);
 
         if renderer.needs_redraw() {
@@ -1909,6 +1926,11 @@ impl PlatformWindow for X11Window {
                 Decorations::Client { tiling }
             }
         }
+    }
+
+    fn set_client_corner_radii(&self, radii: Corners<Pixels>) {
+        // Set while rendering: the frame drawn next uses it.
+        self.0.state.borrow_mut().client_corner_radii = radii;
     }
 
     fn set_client_inset(&self, inset: Pixels) {
