@@ -3465,6 +3465,9 @@ impl Window {
     }
 
     /// Sets the client-drawn corner radii so platform effects can match the window's shape.
+    ///
+    /// HERDR: On Linux everything drawn but drop shadows is clipped to that
+    /// rounded frame, so square content can't paint over the corners.
     pub fn set_client_corner_radii(&mut self, radii: Corners<Pixels>) {
         self.platform_window.set_client_corner_radii(radii);
     }
