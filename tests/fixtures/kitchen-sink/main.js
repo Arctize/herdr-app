@@ -124,6 +124,7 @@ import {
   theme as herdrTheme,
   themes,
   fonts,
+  system_fonts,
   updates,
   presentUpdateNotes,
   telemetry,
@@ -452,6 +453,7 @@ export default class KitchenSink extends View {
     void herdrTheme();
     void themes();
     void fonts();
+    void system_fonts();
     void updates();
     presentUpdateNotes(["0.1.18"]);
     void telemetry();

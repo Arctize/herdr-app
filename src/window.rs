@@ -4607,6 +4607,10 @@ impl AppWindow {
             self.system_dark = dark;
             self.apply_look(window, cx);
         }
+        // A system font or theme follows the desktop (desktop.rs reads it).
+        if crate::desktop::take_changed() {
+            self.apply_look(window, cx);
+        }
     }
 
     /// Files people or agents edited: apply what they change.

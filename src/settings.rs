@@ -4,6 +4,10 @@
 //! (graphite, ink, moss, paper) or `themes/<name>.json`. Chrome colors are
 //! derived from the palette (dark or light by its background), so every
 //! theme is consistent and overrides only need what they change.
+//!
+//! `system-light` / `system-dark` are the desktop's look (desktop.rs): its
+//! KDE color scheme when it has one of that lightness, else Adwaita's, in
+//! the desktop's accent. A font named `system` is the desktop's.
 
 use crate::vt::Rgb;
 use gpui::{Hsla, Pixels, Rgba, px};
@@ -77,7 +81,10 @@ const PAPER: Palette = Palette {
     ],
 };
 
-pub const PRESETS: &[&str] = &["graphite", "ink", "moss", "paper"];
+pub const PRESETS: &[&str] = &["graphite", "ink", "moss", "paper", "system-light", "system-dark"];
+
+/// The font name that means the desktop's.
+pub const SYSTEM_FONT: &str = "system";
 
 /// The theme a layout without one shows, by appearance.
 pub const DEFAULT_DARK: &str = "graphite";
@@ -95,10 +102,12 @@ fn preset(name: &str) -> Option<&'static Palette> {
 
 /// The shipped theme files (defaults/themes), written to `themes/` when missing.
 const THEMES: &[(&str, &str)] = &[
+    ("adwaita", include_str!("../defaults/themes/adwaita.json")),
+    ("adwaita-dark", include_str!("../defaults/themes/adwaita-dark.json")),
     ("atom-one-dark", include_str!("../defaults/themes/atom-one-dark.json")),
     ("win98", include_str!("../defaults/themes/win98.json")),
 ];
-pub const SHIPPED_THEMES: &[&str] = &["atom-one-dark", "win98"];
+pub const SHIPPED_THEMES: &[&str] = &["adwaita", "adwaita-dark", "atom-one-dark", "win98"];
 
 /// `themes/<name>.json`: a palette, plus `colors` overrides like settings.json's.
 #[derive(Deserialize)]
@@ -178,6 +187,11 @@ fn install_theme(path: &std::path::Path, name: &str, text: &str) {
 
 /// A theme by name: a preset, or `themes/<name>.json`.
 fn palette(name: &str) -> Result<(Palette, BTreeMap<String, String>), String> {
+    match name {
+        "system-light" => return Ok(system_palette(true)),
+        "system-dark" => return Ok(system_palette(false)),
+        _ => {}
+    }
     if let Some(p) = preset(name) {
         return Ok((p.clone(), BTreeMap::new()));
     }
@@ -212,6 +226,74 @@ fn parse_theme_file(name: &str, text: &str) -> Result<(Palette, BTreeMap<String,
         status: None,
     };
     Ok((p, f.colors))
+}
+
+/// The desktop's look at one lightness: its KDE scheme when that has this
+/// lightness, else the shipped Adwaita file, in the desktop's accent.
+fn system_palette(light: bool) -> (Palette, BTreeMap<String, String>) {
+    let base = if light { "adwaita" } else { "adwaita-dark" };
+    let text = THEMES.iter().find(|(n, _)| *n == base).unwrap().1;
+    let (mut p, mut o) = parse_theme_file(base, text).expect("shipped adwaita themes parse");
+    let d = crate::desktop::get();
+    let set = |o: &mut BTreeMap<String, String>, k: &str, v: u32| {
+        o.insert(k.to_owned(), hex(v));
+    };
+    match d.scheme.filter(|s| is_light(s.view) == light) {
+        Some(s) => {
+            p.background = s.view;
+            p.foreground = s.view_text;
+            p.cursor = Some(s.view_text);
+            p.selection = mix(s.view, s.selection, if light { 0.3 } else { 0.4 });
+            o.clear();
+            for (k, v) in [
+                ("foreground", s.view_text),
+                ("canvas", s.window),
+                ("chrome", s.window),
+                ("muted", s.inactive_text),
+                ("accent", s.selection),
+                ("accent_foreground", s.selection_text),
+                ("ring", s.focus),
+                ("working", s.neutral),
+                ("blocked", s.negative),
+                ("done", s.focus),
+            ] {
+                set(&mut o, k, v);
+            }
+        }
+        // KDE's scheme carries its accent; elsewhere the portal's tints Adwaita.
+        None => {
+            if let Some(a) = d.accent {
+                p.selection = mix(p.background, a, if light { 0.3 } else { 0.4 });
+                set(&mut o, "accent", a);
+                set(&mut o, "accent_foreground", if is_light(a) { 0x000000 } else { 0xffffff });
+            }
+        }
+    }
+    (p, o)
+}
+
+/// The desktop's font for terminals (`mono`) or panels: its first installed choice.
+pub fn system_font(mono: bool) -> String {
+    let d = crate::desktop::get();
+    let names = if mono { d.mono_fonts } else { d.ui_fonts };
+    let have = FONTS.lock().unwrap();
+    names
+        .iter()
+        .find(|n| have.as_ref().is_none_or(|h| h.contains(&n.to_lowercase())))
+        .cloned()
+        .unwrap_or_else(|| if mono { DEFAULT_FONT.into() } else { DEFAULT_UI_FONT.into() })
+}
+
+/// A font setting with `system` read as the desktop's font.
+fn font_choice(name: Option<String>, mono: bool) -> Option<String> {
+    name.map(|n| {
+        if n.eq_ignore_ascii_case(SYSTEM_FONT) {
+            crate::desktop::watch();
+            system_font(mono)
+        } else {
+            n
+        }
+    })
 }
 
 #[test]
@@ -591,7 +673,7 @@ impl Default for Settings {
             terminal_line_height: 1.0,
             terminal_cell_width: 1.0,
             terminal_scroll_speed: 1.0,
-            ui_font_family: "Geist".into(),
+            ui_font_family: DEFAULT_UI_FONT.into(),
             ui_font_size: 13.0,
             zoom: 1.0,
             theme: DEFAULT_DARK.into(),
@@ -628,7 +710,7 @@ impl Settings {
         };
         Settings {
             // The layout's own, else the person's, else Herdr's.
-            font_family: look.font.clone().or(person.font.clone()).unwrap_or(d.font_family),
+            font_family: font_choice(look.font.clone().or(person.font.clone()), true).unwrap_or(d.font_family),
             font_size: look.font_size.or(person.font_size).unwrap_or(d.font_size),
             font_weight: look.font_weight.or(person.font_weight).unwrap_or(d.font_weight),
             font_weight_bold: look.font_weight_bold.or(person.font_weight_bold).unwrap_or(d.font_weight_bold),
@@ -637,7 +719,7 @@ impl Settings {
             terminal_line_height: look.terminal_line_height.unwrap_or(person.terminal_line_height).clamp(0.8, 2.0),
             terminal_cell_width: look.terminal_cell_width.unwrap_or(person.terminal_cell_width).clamp(0.8, 2.0),
             terminal_scroll_speed: look.terminal_scroll_speed.unwrap_or(person.terminal_scroll_speed).clamp(0.1, 5.0),
-            ui_font_family: look.ui_font.clone().or(person.ui_font.clone()).unwrap_or(d.ui_font_family),
+            ui_font_family: font_choice(look.ui_font.clone().or(person.ui_font.clone()), false).unwrap_or(d.ui_font_family),
             ui_font_size: d.ui_font_size,
             zoom: person.zoom,
             theme: if dark { theme_dark.clone() } else { theme_light.clone() },
@@ -932,6 +1014,9 @@ pub fn set(s: Settings) -> bool {
     CURRENT.with(|c| {
         // Read the theme even when the settings are the same: its file may
         // have new colors under the same name.
+        if s.theme.starts_with("system-") {
+            crate::desktop::watch();
+        }
         let (p, mut colors) = palette(&s.theme).unwrap_or_else(|_| (GRAPHITE.clone(), BTreeMap::new()));
         colors.extend(s.colors.clone());
         let theme = resolve(&p, &colors);
@@ -1068,6 +1153,9 @@ pub const SYMBOLS_FONT: &str = "Symbols Nerd Font";
 
 /// Terminals' font unless a layout or settings.json picks another.
 pub const DEFAULT_FONT: &str = "JetBrains Mono";
+
+/// Panels' font unless a layout or settings.json picks another.
+pub const DEFAULT_UI_FONT: &str = "Geist";
 
 #[cfg(test)]
 mod tests {
