@@ -1,6 +1,6 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
-import { run, theme, themes, fonts, settings, layout, layoutOptions, unavailableLayoutOptions, layouts, shared, appHome, readTextFile } from "herdr";
+import { run, theme, themes, fonts, system_fonts, settings, layout, layoutOptions, unavailableLayoutOptions, layouts, shared, appHome, readTextFile } from "herdr";
 
 const I = (name) => `frame/settings/${name}.svg`;
 
@@ -353,6 +353,10 @@ export const lookPage = {
           .p(4)
           .overflow_y_scrollbar()
           .when(!q, (el) => el.child(item(`st-fd-${which}`, `Default (${def})`, def, (_e, cx) => choose(null, cx))))
+          .when(!q, (el) => {
+            const sys = system_fonts()[which];
+            return el.child(item(`st-fs-${which}`, `System (${sys})`, sys, (_e, cx) => choose("system", cx)));
+          })
           .children(matches.map((f, i) => item(`st-fi-${which}-${i}`, f, f, (_e, cx) => choose(f, cx)))),
       );
   },
@@ -364,19 +368,21 @@ export const lookPage = {
     // Numbers come back from the host as 32-bit floats: 1.1 reads as 1.100000023841858.
     const same = (a, b) => (typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 1e-4 : a === b);
     const own = (key, composed, def) => !same(p[key] ?? def, composed);
+    // "system" stands for the desktop's font; compare and show the family it resolves to.
+    const chosen = (which, def) => (p[which] === "system" ? system_fonts()[which] : (p[which] ?? def));
     const size = (key, value, d, cx) => this.change((q) => (q[key] = Math.max(8, Math.min(32, (q[key] ?? value) + d))), cx, key);
     const step = (key, value, d, lo, hi, cx) => this.change((q) => (q[key] = Math.round(Math.max(lo, Math.min(hi, (q[key] ?? value) + d)) * 100) / 100), cx, key);
     const fontRow = (which, sizeKey, title, family, def, sizeNow) =>
       this.row(
         t,
         title,
-        own(which, family, def) || (sizeKey && own(sizeKey, sizeNow, 14)) ? override : null,
+        !same(chosen(which, def), family) || (sizeKey && own(sizeKey, sizeNow, 14)) ? override : null,
         h_flex()
           .max_w_full()
           .flex_wrap()
           .gap(8)
           .items_center()
-          .child(this.fontButton(t, which, p[which] ?? def, def))
+          .child(this.fontButton(t, which, chosen(which, def), def))
           // The panels' text follows zoom: they size their rows to it.
           .when(Boolean(sizeKey), (el) => el.child(this.stepper(t, `st-${sizeKey}`, `${Math.round(fontSize)}`, (_e, cx) => size(sizeKey, fontSize, -1, cx), (_e, cx) => size(sizeKey, fontSize, 1, cx))))
           .when(Boolean(sizeKey && this.settingsErrors?.[sizeKey]), el => el.child(this.notice(t, this.settingsErrors[sizeKey]))),
